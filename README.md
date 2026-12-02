@@ -9,7 +9,7 @@ Two independent resources. Use one or both.
 
 Both work with **QBCore, Qbox, ESX or no framework at all**. The framework is detected automatically. Neither needs a database, an inventory resource or any other dependency.
 
-There is also a separate client-side resource, [`fps_booster`](fps_booster/README.md). It is not a hitman script. It watches frame times and lowers random traffic and pedestrians while the game stutters, then restores them when it is calm. It cannot fix server or network lag, and its README says what it does and does not change.
+There is also a separate resource, [`fps_booster`](fps_booster/README.md). It is not a hitman script. It detects lag from three places (the frames on the player's machine, the network path to the server, and the server's own loop), and lowers random traffic and pedestrians while the game is struggling. It can see and report network and server lag, but it cannot fix them, and its README says what it does and does not change.
 
 <p>
   <img src="docs/screenshots/npc-board.png" width="49%" alt="NPC contract board">
@@ -56,7 +56,7 @@ These were built and checked without access to a live FiveM server, so please sp
 Everything under [`tests`](tests) runs anywhere with Lua 5.4 and Node. A small fake FiveM (virtual clock, coroutine scheduler, event routing between one server and several clients, key-value storage, QBCore/Qbox/ESX mocks) runs the real script files unmodified.
 
 ```sh
-lua5.4 tests/run.lua                          # server and client logic: 87 scenarios
+lua5.4 tests/run.lua                          # server and client logic: 110 scenarios
 NODE_PATH=$(npm root -g) node tests/ui_test.js   # both NUI pages in headless Chromium: 21 scenarios
 luacheck .                                    # static analysis (config in .luacheckrc)
 ```
@@ -79,7 +79,7 @@ What this cannot show is how the game itself behaves: ped AI, exact spawn spots,
 ```
 hitman_npc/        resource: NPC contracts
 hitman_players/    resource: player contracts
-fps_booster/       resource: client-side frame governor (not a hitman script)
+fps_booster/       resource: lag detection and frame governor (not a hitman script)
 tests/             fake FiveM, Lua suites, browser tests
 docs/screenshots/  images used in these READMEs
 .luacheckrc        lint configuration

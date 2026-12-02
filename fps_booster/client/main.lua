@@ -1,10 +1,10 @@
 -- FPS booster, client side.
 --
--- Every frame it records how long the frame took. Once per tick the governor
--- decides whether the game is struggling and moves the level up or down.
--- A lower level makes the game spawn fewer random pedestrians, traffic and
--- parked cars. Nothing here touches other players, their rendering, or what
--- anyone can see.
+-- Every frame it records how long the frame took. Every tick it reads three
+-- things (frames here, network and server from the probe) and the governor
+-- decides whether to move the level. A lower level makes the game spawn fewer
+-- random pedestrians, traffic and parked cars. Nothing here touches other
+-- players, their rendering, or what anyone can see.
 
 local RESOURCE = GetCurrentResourceName()
 local KVP_KEY = 'fpsbooster:enabled'
@@ -43,6 +43,9 @@ local function governorConfig()
     return {
         spikeMs = Config.Spikes.frameMs,
         spikeLimit = Config.Spikes.limit,
+        warnSpikes = Config.Spikes.warnSpikes,
+        slowMs = Config.Spikes.slowMs,
+        slowShare = Config.Spikes.slowShare,
         windowMs = Config.Spikes.windowMs,
         maxAvgMs = Config.Spikes.maxAvgMs,
         minFps = Config.Stress.minFps,
@@ -50,13 +53,34 @@ local function governorConfig()
         minFrames = Config.Stress.minFrames,
         cooldownMs = Config.Stress.cooldownMs,
         calmMs = Config.Stress.calmMs,
+        warnMs = Config.Stress.warnMs,
+        probeStepsDown = Config.Probe.stepDown,
         maxLevel = #levels,
     }
 end
 
+local function probeConfig()
+    local p = Config.Probe
+    return {
+        timeoutMs = p.timeoutMs,
+        windowMs = p.windowMs,
+        minSamples = p.minSamples,
+        jitterWarn = p.jitterWarnMs,
+        jitterStruggle = p.jitterStruggleMs,
+        rttWarn = p.rttWarnMs,
+        rttStruggle = p.rttStruggleMs,
+        lossWarn = p.lossWarn,
+        lossStruggle = p.lossStruggle,
+        serverWarn = p.serverWarnMs,
+        serverStruggle = p.serverStruggleMs,
+    }
+end
+
 local governor = FpsGovernor.new(governorConfig(), GetGameTimer())
+local probe = FpsProbe.new(probeConfig())
 local busyUntil = 0
 local appliedBudget = DEFAULT_BUDGET
+local nextProbeAt = 0
 
 --------------------------------------------------------------------------
 -- natives
@@ -87,6 +111,46 @@ local function restoreBudget()
 end
 
 --------------------------------------------------------------------------
+-- what the three inputs say (status and level log)
+--------------------------------------------------------------------------
+local function signalLines(now)
+    local lines = {}
+    local fstate, st = governor:frame(now)
+    if fstate then
+        lines[#lines + 1] = { label = 'Frames', state = fstate,
+            text = ('%.0f fps, %d spike(s), %d%% slow'):format(st.avgFps, st.spikes, math.floor(st.slowShare * 100 + 0.5)) }
+    else
+        lines[#lines + 1] = { label = 'Frames', state = 'waiting', text = 'not enough frames yet' }
+    end
+
+    local pstate, d = probe:state(now)
+    if not d.answered then
+        lines[#lines + 1] = { label = 'Network', state = 'waiting', text = 'the server has not answered yet' }
+        lines[#lines + 1] = { label = 'Server', state = 'waiting', text = 'the server has not answered yet' }
+    elseif not pstate then
+        lines[#lines + 1] = { label = 'Network', state = 'waiting', text = ('%d probe(s) so far'):format(d.samples) }
+        lines[#lines + 1] = { label = 'Server', state = 'waiting', text = ('%d probe(s) so far'):format(d.samples) }
+    else
+        lines[#lines + 1] = { label = 'Network', state = d.networkState,
+            text = ('round trip %.0f ms, jitter %.0f ms, %d%% lost'):format(d.rtt, d.jitter, math.floor(d.loss * 100 + 0.5)) }
+        lines[#lines + 1] = { label = 'Server', state = d.serverState,
+            text = ('loop delay %.0f ms'):format(d.serverLag) }
+    end
+    return lines
+end
+
+-- the lines that are not fine, for the level log: "Network warning (round trip 240 ms)"
+local function problems(lines)
+    local parts = {}
+    for _, line in ipairs(lines) do
+        if line.state == 'warning' or line.state == 'struggling' then
+            parts[#parts + 1] = ('%s %s (%s)'):format(line.label, line.state, line.text)
+        end
+    end
+    return table.concat(parts, '; ')
+end
+
+--------------------------------------------------------------------------
 -- on / off, status
 --------------------------------------------------------------------------
 local function notify(text)
@@ -102,24 +166,25 @@ local function setEnabled(value)
     enabled = value
     if value then
         governor = FpsGovernor.new(governorConfig(), GetGameTimer())
+        probe = FpsProbe.new(probeConfig())
     else
         restoreBudget()
     end
 end
 
-local function describe()
+local function describe(now)
     if not enabled then
         return 'FPS booster is off. Type /fpsboost on to turn it back on.'
     end
-    local st = governor:stats(GetGameTimer())
-    local fps = st.frames > 0 and ('%.0f fps'):format(st.avgFps) or 'no frames yet'
-    return ('FPS booster on: level %d of %d, traffic and pedestrians at %d%%. Last %d s: %s, %d spike(s).'):format(
+    local parts = {}
+    for _, line in ipairs(signalLines(now)) do
+        parts[#parts + 1] = ('%s: %s, %s'):format(line.label, line.state, line.text)
+    end
+    return ('FPS booster on: level %d of %d (traffic and pedestrians at %d%%). %s.'):format(
         governor.level,
         #levels,
         math.floor(levels[governor.level].density * 100 + 0.5),
-        math.floor(Config.Spikes.windowMs / 1000),
-        fps,
-        st.spikes
+        table.concat(parts, '. ')
     )
 end
 
@@ -130,10 +195,23 @@ RegisterCommand('fpsboost', function(_, args)
     elseif option == 'off' then
         setEnabled(false)
     end
-    local text = describe()
+    local now = GetGameTimer()
+    local text = describe(now)
     print(('^2[%s]^7 %s'):format(RESOURCE, text))
+    if enabled then
+        for _, line in ipairs(signalLines(now)) do
+            print(('^2[%s]^7   %s: %s, %s'):format(RESOURCE, line.label, line.state, line.text))
+        end
+    end
     notify(text)
 end, false)
+
+--------------------------------------------------------------------------
+-- the probe's answers from the server
+--------------------------------------------------------------------------
+RegisterNetEvent('fps_booster:probeReply', function(nonce, serverLag)
+    probe:reply(GetGameTimer(), nonce, serverLag)
+end)
 
 --------------------------------------------------------------------------
 -- the loop
@@ -159,9 +237,18 @@ CreateThread(function()
 
             if now >= nextTick then
                 nextTick = now + Config.TickMs
-                local moved = governor:evaluate(now)
+                probe:expire(now)
+                if now >= nextProbeAt then
+                    nextProbeAt = now + Config.Probe.intervalMs
+                    TriggerServerEvent('fps_booster:probe', probe:send(now))
+                end
+
+                local probeState = probe:state(now)
+                local moved = governor:evaluate(now, probeState)
                 if moved then
-                    print(('^3[%s]^7 level %d of %d'):format(RESOURCE, moved, #levels))
+                    local why = problems(signalLines(now))
+                    print(('^3[%s]^7 level %d of %d%s'):format(RESOURCE, moved, #levels,
+                        why ~= '' and (': ' .. why) or ''))
                 end
                 applyBudget(levels[governor.level].budget)
             end
