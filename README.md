@@ -56,7 +56,7 @@ These were built and checked without access to a live FiveM server, so please sp
 Everything under [`tests`](tests) runs anywhere with Lua 5.4 and Node. A small fake FiveM (virtual clock, coroutine scheduler, event routing between one server and several clients, key-value storage, QBCore/Qbox/ESX mocks) runs the real script files unmodified.
 
 ```sh
-lua5.4 tests/run.lua                          # server and client logic: 110 scenarios
+lua5.4 tests/run.lua                          # server and client logic: 119 scenarios
 NODE_PATH=$(npm root -g) node tests/ui_test.js   # both NUI pages in headless Chromium: 21 scenarios
 luacheck .                                    # static analysis (config in .luacheckrc)
 ```

@@ -51,9 +51,12 @@ local function governorConfig()
         minFps = Config.Stress.minFps,
         restoreFps = Config.Stress.restoreFps,
         minFrames = Config.Stress.minFrames,
+        hardMs = Config.Spikes.hardMs,
         cooldownMs = Config.Stress.cooldownMs,
         calmMs = Config.Stress.calmMs,
         warnMs = Config.Stress.warnMs,
+        probationMs = Config.Stress.backoff.probationMs,
+        maxCalmMs = Config.Stress.backoff.maxCalmMs,
         probeStepsDown = Config.Probe.stepDown,
         maxLevel = #levels,
     }
@@ -79,16 +82,16 @@ end
 local governor = FpsGovernor.new(governorConfig(), GetGameTimer())
 local probe = FpsProbe.new(probeConfig())
 local busyUntil = 0
+local shownDensity = 1.0 -- the density applied this frame; eases towards the level's density
 local appliedBudget = DEFAULT_BUDGET
 local nextProbeAt = 0
 
 --------------------------------------------------------------------------
 -- natives
 --------------------------------------------------------------------------
-local function applyDensity(level)
+local function applyDensity(d)
     -- at full density the natives are left alone, so nothing else is overwritten
-    if level.density >= 1.0 then return end
-    local d = level.density
+    if d >= 1.0 then return end
     SetPedDensityMultiplierThisFrame(d)
     SetVehicleDensityMultiplierThisFrame(d)
     SetRandomVehicleDensityMultiplierThisFrame(d)
@@ -164,6 +167,7 @@ local function setEnabled(value)
     SetResourceKvp(KVP_KEY, value and '1' or '0')
     if value == enabled then return end
     enabled = value
+    shownDensity = 1.0
     if value then
         governor = FpsGovernor.new(governorConfig(), GetGameTimer())
         probe = FpsProbe.new(probeConfig())
@@ -180,11 +184,12 @@ local function describe(now)
     for _, line in ipairs(signalLines(now)) do
         parts[#parts + 1] = ('%s: %s, %s'):format(line.label, line.state, line.text)
     end
-    return ('FPS booster on: level %d of %d (traffic and pedestrians at %d%%). %s.'):format(
+    return ('FPS booster on: level %d of %d (traffic and pedestrians at %d%%). %s. Lag events since on: %d.'):format(
         governor.level,
         #levels,
         math.floor(levels[governor.level].density * 100 + 0.5),
-        table.concat(parts, '. ')
+        table.concat(parts, '. '),
+        governor.events
     )
 end
 
@@ -229,11 +234,17 @@ CreateThread(function()
             if IsScreenFadedOut() or IsPauseMenuActive() then
                 busyUntil = now + Config.Spikes.graceMs
             end
+            local frameSeconds = GetFrameTime()
             if now >= busyUntil then
-                governor:push(now, GetFrameTime() * 1000.0)
+                governor:push(now, frameSeconds * 1000.0)
             end
 
-            applyDensity(levels[governor.level])
+            -- ease the density towards the level's target: quick down, slow up.
+            -- Capping the step at 0.25 s keeps one long hitch from jumping it.
+            local target = levels[governor.level].density
+            local rate = target < shownDensity and Config.Ramp.downPerSecond or Config.Ramp.upPerSecond
+            shownDensity = FpsGovernor.approach(shownDensity, target, rate * math.min(frameSeconds, 0.25))
+            applyDensity(shownDensity)
 
             if now >= nextTick then
                 nextTick = now + Config.TickMs

@@ -1,14 +1,18 @@
 # FPS booster
 
-A resource that detects lag from three places and reacts to it before it gets worse:
+A resource that watches for lag and reduces how many random pedestrians and traffic the game spawns around the player, before the lag builds up. It reads three things:
 
-* **Frames** on this machine: spikes, slow frames and the average frame rate.
+* **Frames** on this machine: freezes, spikes, slow frames and the average frame rate.
 * **Network**: the round trip to the server, how much it jumps from one probe to the next (jitter), and probes that never come back (loss).
 * **Server**: how late the server's own loop has been running.
 
-When frames show the game struggling, it lowers how many random pedestrians, cars and parked vehicles the game spawns around the player, one step at a time. When everything is calm again, it puts them back.
+It cannot prevent every lag spike and it cannot fix network or server lag. See [What it cannot do](#what-it-cannot-do).
 
-It cannot detect every cause of lag, and it cannot fix network or server lag. See [What it cannot detect or fix](#what-it-cannot-detect-or-fix).
+## What "head pops" means here
+
+I took head pops to mean ambient pedestrians, and their heads and models, appearing late or snapping into view. Those come from the game streaming in a lot of new peds and vehicles at once, and from the stutter that comes with it. This resource works on that.
+
+If the snapping is other players moving in a lag spike, that comes from the server's position updates, and no client script can prevent it. The network and server signals report it so you can see when it is happening.
 
 ## Install
 
@@ -22,49 +26,38 @@ The resource has a small server part (`server/monitor.lua`). It times the server
 
 | Command | What it does |
 | --- | --- |
-| `/fpsboost` | Shows the state of each signal (frames, network, server) and the current level. |
+| `/fpsboost` | Shows the state of each signal (frames, network, server), the current level and the number of lag events since it was switched on. |
 | `/fpsboost off` | Turns the booster off and gives the game its normal population back. Remembered on that machine. |
 | `/fpsboost on` | Turns it back on, starting from full density. |
 
-The status also prints each signal's numbers to the console (F8).
+The console (F8) shows the numbers behind each signal, and each level change with the reason.
 
-## How it decides
+## How it prevents lag
 
-Every 250 ms the booster reads the three signals. Each one is judged **calm**, **steady**, **warning** or **struggling**.
+**It reacts within about a second.** The frame window is 2 seconds. Stepping down happens at once when:
 
-**Frames**, over the last 5 seconds:
+* a single freeze of 150 ms or more happens (a streaming hitch),
+* or 3 or more frames over 80 ms happen within the window,
+* or the average frame rate is below 40 fps.
 
-* **Struggling**: 3 or more spikes (a frame over 80 ms), or an average below 40 fps.
-* **Warning**: 2 spikes, or 20% or more of the frames slow (over 25 ms, below 40 fps). This is the early sign, before the game is actually struggling.
-* **Calm**: no spikes, under 20% slow frames, and an average of at least 55 fps.
+A warning (2 frames over 80 ms, or 20% of frames below 40 fps) steps down if it lasts 1.5 seconds. Steps can follow each other about once a second, so a bad patch goes down to the lowest level quickly.
 
-**Network**, over the last 15 seconds, from one probe a second:
+**It does not cause the lag it is preventing.** The game's spawns are what cause the stutter when the booster lets the population back up. So:
 
-* **Round trip** (client to server and back): warning at 180 ms, struggling at 350 ms.
-* **Jitter** (the average change between one round trip and the next): warning at 30 ms, struggling at 80 ms.
-* **Loss** (probes not answered within 3 seconds): warning at 10%, struggling at 30%.
+* The density eases back up slowly, at 0.05 per second. From 0.7 that takes about 6 seconds. The game then spawns new peds and vehicles gradually instead of all at once.
+* The population budget only goes back up after the game has been calm for 60 seconds.
 
-**Server**: the worst delay of the server's loop in the last 5 seconds, sampled every 250 ms. Warning at 40 ms, struggling at 100 ms.
+**It stops the boost, relapse, boost cycle.** If the game struggles within 60 seconds of a step up, the calm needed before the next step up doubles, up to 10 minutes. A calm of 60 seconds after a step up without a problem resets it.
 
-Nothing is judged until the server has answered once. A server without this resource therefore shows as "waiting", and does not look like a dead connection.
+**Network and server problems hold the level.** While the network or the server is struggling, the booster will not step back up. By default it does not step down for them, because lowering traffic does not change the round trip or the server's loop. Set `Config.Probe.stepDown = true` to make them step down too.
 
-### What each state does
+Other details:
 
-| State | Frames | Network and server |
-| --- | --- | --- |
-| Struggling | Steps the level down (at most once every 5 seconds). | Holds the level, unless `Probe.stepDown` is on. |
-| Warning | Steps the level down if it lasts 5 seconds. | Holds the level, unless `Probe.stepDown` is on. |
-| Calm | Counts toward stepping back up. | Must also be calm. |
+* Frames during a loading screen, while the pause menu is open, and for 3 seconds after either, are not counted.
+* At full density the booster does not write to the game at all, so it does not override anything another resource sets.
+* The server answers at most two probes per player per second, and ignores anything that is not a whole number.
 
-**Holding** means the booster does not step back up while the signal is bad. That keeps it from relaxing into lag.
-
-The level steps back up only after everything has been calm for 60 seconds.
-
-The booster does not step down for network or server lag by default. Lowering traffic and pedestrians does not change how long the round trip is or how late the server runs, because the ambient population is not sent over the network. If you find that it helps on your server, set `Config.Probe.stepDown = true`. Then sustained network and server warnings step the level down as well.
-
-The first step can come 5 seconds after the booster starts, because it waits one cooldown.
-
-### Levels
+## The levels
 
 | Level | Traffic, pedestrians and parked cars | Population budget |
 | --- | --- | --- |
@@ -73,36 +66,36 @@ The first step can come 5 seconds after the booster starts, because it waits one
 | 3 | 45% | 2 |
 | 4 (lowest) | 20% | 1 |
 
-### Protecting the detection
-
-* Frames during a loading screen, while the pause menu is open, and for 3 seconds after either, are not counted.
-* One long freeze counts as one spike, but in the average it counts as at most 200 ms. A single hitch cannot move the booster by itself.
-* At full density the booster does not write to the game at all, so it does not override anything another resource sets.
-* The server answers at most two probes per player per second, and ignores anything that is not a whole number. Probes are cheap, so the booster does not add meaningful traffic to the server.
-
 ## Status example
 
 ```
-FPS booster on: level 2 of 4 (traffic and pedestrians at 70%). Frames: steady, 52 fps, 0 spike(s), 22% slow. Network: warning, round trip 210 ms, jitter 4 ms, 0% lost. Server: calm, loop delay 3 ms.
+FPS booster on: level 2 of 4 (traffic and pedestrians at 70%). Frames: steady, 52 fps, 0 spike(s), 22% slow. Network: warning, round trip 210 ms, jitter 4 ms, 0% lost. Server: calm, loop delay 3 ms. Lag events since on: 4.
 ```
 
 When the level changes, the console shows what was wrong:
 
 ```
-[fps_booster] level 3 of 4: Network warning (round trip 210 ms, jitter 4 ms, 0% lost)
+[fps_booster] level 3 of 4: Frames struggling (20 fps, 3 spike(s), 0% slow)
 ```
 
-## What it cannot detect or fix
+"Lag events" counts each time the game goes from fine into a warning or a struggle. A high count with the booster on means it is still seeing lag, and the console says what it saw.
 
-Lag has many sources. The booster sees three of them. Everything else shows up only as frame time, and it cannot say which resource or driver caused it.
+## What it cannot do
 
-* **Other resources' code.** A resource with a busy loop costs frame time, and the booster sees only the result. Use the FiveM console command `resmon 1` to see which resources cost the most, and fix those at source.
-* **Server work it cannot see.** The server's loop delay catches a busy server, but not which resource or event is causing it. Use the server's own tools for that.
-* **Network problems below the probe.** The probe sees round trips, jitter and loss to the server. It cannot see packet loss on other connections, or bandwidth limits that only show up as large sync bursts.
-* **Hardware and drivers.** The GPU, drivers and graphics settings set the upper limit. The booster can see their effect as frame time, but cannot change them.
-* **The cause of a network or server problem.** It reports that the round trip is high. It does not know whether that is the player's connection, a route, or the server.
+**It cannot prevent every spike.** Lag has many sources. The booster sees three of them. Everything else shows up only as frame time, and it cannot say which resource or driver caused it.
 
-So the detection covers frames, the network path to the server, and the server's loop. That is the lag a client script can observe. It does not cover everything.
+* **Other resources' code.** A resource with a busy loop costs frame time, and the booster only sees the result. Use the FiveM console command `resmon 1` to see which resources cost the most, and fix those at source.
+* **The server.** The server's loop delay catches a busy server, but not which resource or event is causing it.
+* **The network.** The probe sees round trips, jitter and loss to the server. It cannot see problems on other connections.
+* **Hardware and drivers.** The GPU, drivers and graphics settings set the upper limit.
+
+**It only limits new spawns.** The density and the population budget control how many new peds and vehicles the game spawns. They do not remove the ones already there. After a step down the crowd thins out as the game removes them, so a step down does not clear lag at once.
+
+**It cannot tell a streaming hitch from a loading stall.** A freeze of 150 ms or more steps the level down whatever the cause. Most freezes are harmless to the step, but a loading stall that is not behind a loading screen will step it down too.
+
+**It trades traffic for stability.** While the booster is down, there are fewer random pedestrians and cars. In a busy area with frequent hitches it may stay low for a long time. Raise `Config.Spikes.hardMs` or `Config.Stress.warnMs` if that is too much.
+
+**It has not been run in game.** The natives were checked against the FiveM reference, and the logic is tested against a simulated FiveM, but the effect in game needs a test server pass.
 
 ## What it changes, and what it does not
 
@@ -110,7 +103,6 @@ It changes the game's random ambient spawns (pedestrians, traffic, parked cars a
 
 * Pedestrians and vehicles that scripts create (missions, contracts, guards, the hitman targets) are not affected.
 * It does not change other players, their rendering, or anything a player can see.
-* Less traffic and fewer pedestrians is a real gameplay change while the booster is stepping down. That is the trade-off.
 
 ## Configuration
 
@@ -120,16 +112,19 @@ All settings are in `config.lua`, with a comment on each one. The main ones:
 | --- | --- | --- |
 | `Config.Enabled` | `true` | On for players who have not chosen otherwise. |
 | `Config.TickMs` | `250` | How often the booster reads its signals and decides. |
+| `Config.Spikes.windowMs` | `2000` | How far back the frames are looked at. Short, so the booster reacts in time. |
+| `Config.Spikes.hardMs` | `150` | One frame this long steps the level down at once. |
 | `Config.Spikes.frameMs` | `80` | A frame at least this long is a spike. |
 | `Config.Spikes.limit` / `warnSpikes` | `3` / `2` | Spikes in the window that mean struggling / warning. |
 | `Config.Spikes.slowShare` | `0.20` | Share of slow frames that means warning. |
 | `Config.Spikes.graceMs` | `3000` | Time after a loading screen or the pause menu that is not judged. |
 | `Config.Levels` | see above | Density and population budget for each level. |
-| `Config.DefaultBudget` | `3` | The population budget the game starts with. |
+| `Config.Ramp.downPerSecond` / `upPerSecond` | `0.5` / `0.05` | How fast the density eases down and up. |
 | `Config.Stress.minFps` / `restoreFps` | `40` / `55` | Average fps that means struggling / calm. |
-| `Config.Stress.warnMs` | `5000` | How long a warning lasts before the level steps down. |
-| `Config.Stress.cooldownMs` | `5000` | Minimum time between two level changes. |
+| `Config.Stress.warnMs` | `1500` | How long a warning lasts before the level steps down. |
+| `Config.Stress.cooldownMs` | `1000` | Minimum time between two level changes. |
 | `Config.Stress.calmMs` | `60000` | How long everything must be calm before stepping back up. |
+| `Config.Stress.backoff.probationMs` / `maxCalmMs` | `60000` / `600000` | How soon after a step up a relapse doubles the calm needed, and the longest calm. |
 | `Config.Probe.intervalMs` | `1000` | How often the client probes the server. |
 | `Config.Probe.rttWarnMs` / `rttStruggleMs` | `180` / `350` | Round trip thresholds. |
 | `Config.Probe.jitterWarnMs` / `jitterStruggleMs` | `30` / `80` | Jitter thresholds. |
@@ -144,20 +139,20 @@ To turn the booster off for everyone, set `Config.Enabled = false`. To keep it o
 
 These were built and tested without a live FiveM server. Before relying on it:
 
-1. On a test server, play in a busy area and watch `/fpsboost`. Check that each signal reads what you expect in your conditions.
+1. Play in a busy area with `/fpsboost` open. Note the lag events count while the booster is on, and compare how often you see stutter and pop-in with `/fpsboost off` and `/fpsboost on`.
 2. Make a deliberate network problem (a throttled connection) and check that the network reads warning or struggling.
-3. Watch the console. Each level change is printed with the signals that caused it.
-4. If the booster reports network or server warnings all the time, your thresholds are too tight for your connection or hardware. Raise the warning thresholds in `Config.Probe`.
+3. Watch the console. Each level change is printed with the reason.
+4. If the booster sits at level 4 most of the time, your thresholds are too tight for your hardware, or something in your server is causing hitches. Run `resmon 1` to find it.
 
 ## How it was checked
 
 ```sh
-lua5.4 tests/run.lua fps_booster   # 40 scenarios
+lua5.4 tests/run.lua fps_booster   # 49 scenarios
 luacheck .                         # static analysis
 ```
 
-The rules are tested on their own: the governor (spikes, slow frames, warnings and their timing, cooldowns, calm, holding for network and server, and bad frame times), and the probe (round trips, jitter, loss, server lag, clamping, the window, and bad or repeated answers).
+The rules are tested on their own: the governor (freezes, spikes, slow frames, warnings and their timing, cooldowns, the calm and the backoff, holding for network and server, lag events, the density ramp, and bad frame times), and the probe (round trips, jitter, loss, server lag, clamping, the window, and bad or repeated answers).
 
-The client and server scripts run in the same fake FiveM as the other resources, with the natives faked and a simulated network delay, dropped replies, and a stalled server loop. The tests check that the density and budget are untouched at full quality, that a struggling game steps down to the lowest level, that loading screens and the pause menu are ignored, that a network or server warning holds the level, that losses and stalls are reported by name, that the server rate limit and nonce checks hold, that `/fpsboost` works, and that nothing but the density and budget natives is written.
+The client and server scripts run in the same fake FiveM as the other resources, with the natives faked and a simulated clock where a frame takes as long as its reported frame time. The network has simulated delay, dropped replies and a stalled server loop. The tests check that the density and budget are untouched at full quality, that a freeze steps the level down once, that a struggle reaches the lowest level within about five seconds, that the density eases down and up, that switching off and on does not carry a stale density over, that a network or server warning holds the level, that losses and stalls are reported by name, that the server rate limit and nonce checks hold, and that nothing but the density and budget natives is written.
 
-Each native used was checked against the FiveM native reference for its name and argument list: `GetFrameTime`, `IsScreenFadedOut`, `IsPauseMenuActive`, the five density natives and the two population budget natives. The probe uses only the event functions the other resources use.
+Each native used was checked against the FiveM native reference for its name and argument list: `GetFrameTime`, `IsScreenFadedOut`, `IsPauseMenuActive`, the five density natives and the two population budget natives. The docs for `SET_PED_POPULATION_BUDGET` say it controls how many *new* peds spawn, which is the basis for the slow step up.
