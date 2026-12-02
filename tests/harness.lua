@@ -758,6 +758,8 @@ function World:load(dir, side, opts)
     else
         clientGlobals(self, env, opts.src)
     end
+    -- extra natives a suite needs for this resource (set before its scripts run)
+    for name, fn in pairs(opts.natives or {}) do G[name] = fn end
 
     local scripts = {}
     for _, list in ipairs({ manifest.shared_scripts or {}, manifest[side .. '_scripts'] or {} }) do

@@ -9,6 +9,8 @@ Two independent resources. Use one or both.
 
 Both work with **QBCore, Qbox, ESX or no framework at all**. The framework is detected automatically. Neither needs a database, an inventory resource or any other dependency.
 
+There is also a separate client-side resource, [`fps_booster`](fps_booster/README.md). It is not a hitman script. It watches frame times and lowers random traffic and pedestrians while the game stutters, then restores them when it is calm. It cannot fix server or network lag, and its README says what it does and does not change.
+
 <p>
   <img src="docs/screenshots/npc-board.png" width="49%" alt="NPC contract board">
   <img src="docs/screenshots/players-board.png" width="49%" alt="Player contract board">
@@ -54,7 +56,7 @@ These were built and checked without access to a live FiveM server, so please sp
 Everything under [`tests`](tests) runs anywhere with Lua 5.4 and Node. A small fake FiveM (virtual clock, coroutine scheduler, event routing between one server and several clients, key-value storage, QBCore/Qbox/ESX mocks) runs the real script files unmodified.
 
 ```sh
-lua5.4 tests/run.lua                          # server and client logic: 72 scenarios
+lua5.4 tests/run.lua                          # server and client logic: 87 scenarios
 NODE_PATH=$(npm root -g) node tests/ui_test.js   # both NUI pages in headless Chromium: 21 scenarios
 luacheck .                                    # static analysis (config in .luacheckrc)
 ```
@@ -64,7 +66,7 @@ What that covers:
 * **Server logic**: escrow, refunds, expiry, offline credits, cooldowns, persistence across a restart, claim handling, kill verification, forged and hostile events, rate limits, admin commands, every framework path.
 * **Client logic**: the NPC broker, mission spawning, alert behaviour, kill reporting and cleanup, the hunted-player death monitor, tracker blips, terminals, NUI callbacks. The NPC client and server run together in the same fake world.
 * **Pages**: rendering, every button and callback, countdowns, layout at small and large sizes, and that text coming from other players is never interpreted as HTML.
-* **Natives**: every native used (100 of them) was checked against the official FiveM native documentation, along with its argument list.
+* **Natives**: every native used was checked against the official FiveM native documentation, along with its argument list. That includes the FPS booster's.
 
 The tests were also run against deliberately broken versions of the scripts (removed checks, wrong maths) to confirm they fail when they should.
 
@@ -77,6 +79,7 @@ What this cannot show is how the game itself behaves: ped AI, exact spawn spots,
 ```
 hitman_npc/        resource: NPC contracts
 hitman_players/    resource: player contracts
+fps_booster/       resource: client-side frame governor (not a hitman script)
 tests/             fake FiveM, Lua suites, browser tests
 docs/screenshots/  images used in these READMEs
 .luacheckrc        lint configuration

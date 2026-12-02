@@ -6,7 +6,7 @@ exclude_files = { 'tests/vendor' }
 -- globals the resources define themselves
 globals = {
     'Config', 'Locales', 'Bridge', 'Mission', 'Store',
-    'L', 'Money', 'Duration', 'GetUIStrings', 'LoadModel',
+    'L', 'Money', 'Duration', 'GetUIStrings', 'LoadModel', 'FpsGovernor',
 }
 
 -- FiveM natives and runtime functions that are used
